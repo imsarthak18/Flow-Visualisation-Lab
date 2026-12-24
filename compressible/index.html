@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow lab: compressible</title>
+<meta name="claude:search" content="A browser-based compressible flow simulator for subsonic, transonic and supersonic flow. Choose the flux scheme (Rusanov, HLL, HLLC, Roe), MUSCL reconstruction and limiter, time stepping and CFL, and switch between inviscid Euler and laminar Navier-Stokes walls with a boundary-layer probe. Bodies include over 2000 UIUC airfoils, NACA 4- and 5-digit generators, pasted coordinates, wedges, diamond airfoils, cylinders, ramps, steps and bumps, shown as Mach, pressure, density or schlieren. Like a small CFD code or virtual supersonic wind tunnel.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Spectral:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#ecebf2);--mut:light-dark(#5b6070,#9ea3b8);--line:light-dark(#e2e4eb,#262a40);--acc:light-dark(#1d2bd8,#8f9aff);--pan:light-dark(#f4f5f9,#14162a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:500;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,48px)}h2{font-size:28px;margin:40px 0 12px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border:1px solid var(--line);background:var(--pan);border-radius:8px;cursor:pointer}
+button:hover{border-color:var(--acc)}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<style>
+.top p{margin:6px 0 14px;color:var(--mut);max-width:70ch}
+.pre{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.pre button{font-size:14px}
+</style>
+<header class="top">
+  <h1>Flow lab: compressible</h1>
+  <p>A small finite-volume CFD code for subsonic, transonic and supersonic flow. Pick a scheme, a wall model and a body, from wedges to any of 2,000+ airfoils in the UIUC database, and watch shocks and boundary layers form.</p>
+</header>
+<div class="pre" id="pre">
+  <button data-p="agard">NACA 0012, Ma 0.8, α 1.25°</button>
+  <button data-p="rae">RAE 2822, Ma 0.73, α 2.8°</button>
+  <button data-p="diamond">Diamond airfoil, Ma 2</button>
+  <button data-p="wedge">Wedge, Ma 2.5</button>
+  <button data-p="bow">Bow shock on a cylinder, Ma 3</button>
+  <button data-p="step">Forward step, Ma 3</button>
+  <button data-p="ramp">Compression ramp, Ma 3</button>
+  <button data-p="bl">Laminar boundary layer, Re 2000</button>
+</div>
+
+<style>
+.tun{position:relative;width:100%;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--bg)}
+.tun canvas{display:block;width:100%;height:100%}
+#ov{position:absolute;inset:0;pointer-events:none}
+.msg{position:absolute;left:12px;top:10px;right:90px;font-size:13px;color:var(--mut);pointer-events:none}
+.flow{position:absolute;right:12px;top:10px;font-size:13px;color:var(--mut)}
+.scale{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:13px;color:var(--mut)}
+#bar{flex:1;height:10px;border-radius:5px;border:1px solid var(--line)}
+.read{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:12px}
+.read div{background:var(--bg);padding:10px 14px}
+.read b{display:block;font:500 clamp(20px,3vw,30px)/1.1 Spectral,Georgia,serif;font-variant-numeric:tabular-nums}
+.read span{font-size:13px;color:var(--mut)}
+@media(max-width:700px){.read{grid-template-columns:repeat(2,minmax(0,1fr))}.read div:last-child{grid-column:1/-1}}
+.theory{margin:10px 0 0;padding:10px 14px;border-left:3px solid var(--acc);background:var(--pan);border-radius:0 8px 8px 0;font-size:15px}
+.theory:empty{display:none}
+.plots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:12px}
+.plots div{border:1px solid var(--line);border-radius:10px;padding:8px 12px 10px}
+.plots p{margin:0 0 4px;font-size:13px;color:var(--mut)}
+.plots canvas{width:100%;height:150px;display:block}
+</style>
+<div class="tun" id="tun">
+  <canvas id="sim"></canvas>
+  <canvas id="ov"></canvas>
+  <div class="msg" id="msg"></div>
+  <div class="flow">flow →</div>
+</div>
+<div class="scale"><span id="bar0"></span><div id="bar"></div><span id="bar1"></span></div>
+<div class="read">
+  <div><b id="oM">–</b><span>Free-stream Mach</span></div>
+  <div><b id="oRe">–</b><span id="oReN">Reynolds number</span></div>
+  <div><b id="oCl">–</b><span>Lift coefficient C<sub>l</sub></span></div>
+  <div><b id="oCd">–</b><span>Drag coefficient C<sub>d</sub></span></div>
+  <div><b id="oT">–</b><span>Flow time t·U<sub>∞</sub>/L</span></div>
+</div>
+<p class="theory" id="theory"></p>
+<div class="plots">
+  <div><p>Convergence: RMS density residual (log scale). It flattens when the flow is steady or periodic.</p><canvas id="res"></canvas></div>
+  <div id="blw"><p id="blT">Boundary-layer profile at the probe: speed / U<sub>∞</sub> against height above the upper surface.</p><canvas id="blp"></canvas></div>
+</div>
+
+<style>
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin-top:16px}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:12px 14px 14px;margin:0;background:var(--pan)}
+legend{font-weight:600;padding:0 6px}
+label{display:block;font-size:14px;margin-top:10px}
+label output{float:right;font-variant-numeric:tabular-nums;color:var(--mut)}
+select,input[type=text],input[type=search],textarea{width:100%;min-height:44px;font-size:16px;margin-top:4px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+select[size]{padding:4px;height:auto}
+textarea{padding:8px 10px;height:110px;font:13px/1.4 ui-monospace,Menlo,monospace}
+input[type=range]{width:100%;margin-top:6px;accent-color:var(--acc);height:28px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:4px;font-size:15px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.note{font-size:13px;color:var(--mut);margin:8px 0 0}
+</style>
+<div class="ctl">
+  <fieldset>
+    <legend>Body</legend>
+    <label for="shape">Shape</label>
+    <select id="shape">
+      <optgroup label="Airfoils">
+        <option value="db">Airfoil database (UIUC / airfoiltools)</option>
+        <option value="naca4">NACA 4-digit</option>
+        <option value="naca5">NACA 5-digit</option>
+        <option value="paste">Paste coordinates (.dat)</option>
+      </optgroup>
+      <optgroup label="Supersonic sections">
+        <option value="diamond">Diamond (double wedge)</option>
+        <option value="biconvex">Biconvex (circular arc)</option>
+        <option value="wedge">Wedge</option>
+        <option value="plate">Flat plate</option>
+      </optgroup>
+      <optgroup label="Bluff bodies">
+        <option value="cyl">Circular cylinder</option>
+        <option value="ellipse">Ellipse</option>
+        <option value="square">Square</option>
+      </optgroup>
+      <optgroup label="On the tunnel floor">
+        <option value="ramp">Compression ramp</option>
+        <option value="step">Forward-facing step</option>
+        <option value="bump">Circular-arc bump</option>
+      </optgroup>
+    </select>
+    <div id="dbw">
+      <label for="dbq">Search 2,050 airfoils</label>
+      <input type="search" id="dbq" placeholder="e.g. clark y, e387, sc(2), s1223">
+      <select id="dbs" size="6" aria-label="Airfoil"></select>
+      <p class="note" id="dbn">Loading the database…</p>
+    </div>
+    <div id="codew">
+      <label for="code">NACA designation</label>
+      <input type="text" id="code" value="0012" inputmode="numeric" maxlength="5">
+    </div>
+    <div id="pastew">
+      <label for="paste">Selig or Lednicer coordinates, as downloaded from airfoiltools.com</label>
+      <textarea id="paste" spellcheck="false">My airfoil
+1.0 0.0
+0.5 0.06
+0.0 0.0
+0.5 -0.04
+1.0 0.0</textarea>
+      <div class="row"><button id="pasteGo">Use these coordinates</button></div>
+    </div>
+    <div id="parw">
+      <label for="par"><span id="parL">Thickness</span> <output id="parO"></output></label>
+      <input type="range" id="par" min="2" max="20" value="8">
+    </div>
+    <div id="sizew">
+      <label for="size">Size, % of tunnel height <output id="sizeO"></output></label>
+      <input type="range" id="size" min="10" max="80" value="50">
+    </div>
+    <div id="aoaw">
+      <label for="aoa">Angle of attack <output id="aoaO"></output></label>
+      <input type="range" id="aoa" min="-15" max="20" step="0.25" value="1.25">
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Flow and walls</legend>
+    <label for="mach">Free-stream Mach number <output id="machO"></output></label>
+    <input type="range" id="mach" min="0.3" max="4" step="0.05" value="0.8">
+    <label for="wall">Wall / boundary-layer model</label>
+    <select id="wall">
+      <option value="euler">Inviscid (Euler): slip walls, no boundary layer</option>
+      <option value="ns">Laminar Navier–Stokes: no-slip, adiabatic walls</option>
+    </select>
+    <div id="rew">
+      <label for="re">Reynolds number, based on L <output id="reO"></output></label>
+      <input type="range" id="re" min="0" max="100" value="47">
+    </div>
+    <label for="tb">Top and bottom of the tunnel</label>
+    <select id="tb">
+      <option value="open">Open (zero-gradient far field)</option>
+      <option value="wall">Slip walls (closed channel)</option>
+    </select>
+    <label for="grid">Grid</label>
+    <select id="grid">
+      <option value="200x100">Coarse 200 × 100 (fast)</option>
+      <option value="260x130" selected>Standard 260 × 130</option>
+      <option value="360x180">Fine 360 × 180 (slow)</option>
+    </select>
+  </fieldset>
+  <fieldset>
+    <legend>Numerical scheme</legend>
+    <label for="flux">Flux (Riemann solver)</label>
+    <select id="flux">
+      <option value="0">Rusanov / local Lax–Friedrichs</option>
+      <option value="1">HLL</option>
+      <option value="2" selected>HLLC</option>
+      <option value="3">Roe (with Harten entropy fix)</option>
+    </select>
+    <label for="rec">Spatial reconstruction</label>
+    <select id="rec">
+      <option value="1">First order (Godunov)</option>
+      <option value="2" selected>Second order MUSCL (primitive variables)</option>
+    </select>
+    <label for="lim">Slope limiter</label>
+    <select id="lim">
+      <option value="0">Minmod (most diffusive)</option>
+      <option value="1" selected>Van Leer</option>
+      <option value="2">Monotonised central (MC)</option>
+      <option value="3">Superbee (most compressive)</option>
+    </select>
+    <label for="time">Time integration</label>
+    <select id="time">
+      <option value="1">Forward Euler</option>
+      <option value="2" selected>SSP Runge–Kutta 2 (Heun)</option>
+      <option value="3">SSP Runge–Kutta 3</option>
+    </select>
+    <label for="cfl">CFL number <output id="cflO"></output></label>
+    <input type="range" id="cfl" min="0.1" max="0.9" step="0.05" value="0.5">
+  </fieldset>
+  <fieldset>
+    <legend>View and run</legend>
+    <label for="view">Colour the field by</label>
+    <select id="view">
+      <option value="mach">Mach number (blue subsonic, red supersonic)</option>
+      <option value="cp">Pressure coefficient C<sub>p</sub></option>
+      <option value="rho">Density</option>
+      <option value="sch">Numerical schlieren (density gradient)</option>
+      <option value="temp">Temperature</option>
+      <option value="vort">Vorticity</option>
+    </select>
+    <label class="chk"><input type="checkbox" id="sonic" checked> Show the sonic line (Ma = 1, in gold)</label>
+    <label class="chk"><input type="checkbox" id="probe" checked> Boundary-layer probe</label>
+    <label for="px">Probe position, x/c <output id="pxO"></output></label>
+    <input type="range" id="px" min="0.05" max="0.95" step="0.05" value="0.5">
+    <label for="spf">Time steps per frame <output id="spfO"></output></label>
+    <input type="range" id="spf" min="1" max="12" value="2">
+    <div class="row">
+      <button id="play">Pause</button>
+      <button id="reset">Restart</button>
+    </div>
+  </fieldset>
+</div>
+
+<style>
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px 40px}
+.how p{margin:0 0 12px;max-width:68ch}
+.look{display:grid;margin:0;padding:0;list-style:none}
+.look li{display:grid;grid-template-columns:8em minmax(0,1fr);gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.look b{font-weight:600}
+</style>
+<h2>What the code does</h2>
+<div class="how">
+  <div>
+    <p>It solves the 2D compressible <b>Euler</b> equations, or the <b>laminar Navier–Stokes</b> equations when you pick the viscous wall model. It uses a cell-centred <b>finite-volume</b> method on a uniform Cartesian grid. At every cell face the left and right states go to the chosen <b>Riemann solver</b>, which returns the flux of mass, momentum and energy.</p>
+    <p>With MUSCL, each cell gets a limited linear slope, which gives second order in smooth regions. The <b>limiter</b> cuts the slope back near shocks so they stay free of oscillations. The time step comes from the CFL number: Δt = CFL·Δx / (|u| + a), with an extra limit for viscous diffusion.</p>
+    <p>Bodies are cut into the grid as solid cells, with a <b>ghost-cell immersed boundary</b>: at each wall face the fluid state is mirrored about the <i>true</i> surface normal, so sloped walls behave as smooth slip walls rather than staircases. In Navier–Stokes mode, ghost cells also reverse the tangential velocity to enforce no-slip. Lift and drag come from integrating the wall pressure (plus wall shear in viscous mode).</p>
+    <p class="note">Limits: the grid is uniform and coarse, so the boundary layer is only resolved at low Reynolds number (roughly Re &lt; 5,000). There is no turbulence model. The immersed boundary is not exactly conservative and still adds some spurious entropy on curved surfaces. Treat C<sub>l</sub> and C<sub>d</sub> as trends rather than validation data.</p>
+  </div>
+  <ul class="look">
+    <li><b>Compare fluxes</b><span>Rusanov smears shocks over the most cells and HLLC/Roe over the fewest. HLL smears the contact surfaces and shear layers that HLLC keeps sharp.</span></li>
+    <li><b>Compare limiters</b><span>Minmod gives the smoothest but widest shocks, and superbee the sharpest, with flattened peaks in smooth flow.</span></li>
+    <li><b>Transonic</b><span>On the NACA 0012 at Ma 0.8 a pocket of supersonic flow sits on the upper surface, closed by a shock. Watch the sonic line.</span></li>
+    <li><b>Oblique shocks</b><span>Check the wedge and ramp shock angles against the θ–β–M relation shown under the readouts.</span></li>
+    <li><b>Boundary layer</b><span>Switch the wall model and watch the probe: Euler slips at the wall, while Navier–Stokes gives a profile that goes to zero and thickens with x/c.</span></li>
+  </ul>
+</div>
+<p class="note">Airfoil coordinates: UIUC Airfoil Coordinates Database (the source used by airfoiltools.com), resampled to 48 points per surface.</p>
+</main>
+
+<script>
+{
+const $=i=>document.getElementById(i);
+const G=1.4,G1=G-1,PR=0.72;
+const cv=$('sim'),cx=cv.getContext('2d'),ov=$('ov'),ox=ov.getContext('2d'),tun=$('tun');
+let WN,NX,NY,NC,Q,Q0,RS,pr,pu,pv,pp,sol,VU,VV,VT,img,M=0.8,mu=0,L=80,steps=0,tim=0,running=true;
+let SCH=2,ORD=2,LIM=1,visc=false,topW=false,botW=false,cfl=0.5;
+let fxB=0,fyB=0,clS=0,cdS=0,resH=[],body={},DB=null,dbLoading=null,pastePoly=null,msgT=0;
+const FO=new Float64Array(4);
+
+// ---------- grid ----------
+function alloc(){
+  const g=$('grid').value.split('x');NX=+g[0];NY=+g[1];NC=NX*NY;
+  const A=()=>new Float64Array(NC);
+  Q=[A(),A(),A(),A()];Q0=[A(),A(),A(),A()];RS=[A(),A(),A(),A()];
+  pr=A();pu=A();pv=A();pp=A();VU=A();VV=A();VT=A();WN=[new Float32Array(NC),new Float32Array(NC)];sol=new Uint8Array(NC);
+  cv.width=NX;cv.height=NY;img=cx.createImageData(NX,NY);tun.style.aspectRatio=NX+'/'+NY;
+}
+function initFlow(){
+  const E=1/G/G1+0.5*M*M;
+  for(let i=0;i<NC;i++){Q[0][i]=1;Q[1][i]=M;Q[2][i]=0;Q[3][i]=E;}
+  steps=0;tim=0;resH=[];clS=0;cdS=0;
+}
+
+// ---------- Riemann solvers (normal frame: u normal, v tangential) ----------
+function riemann(rl,ul,vl,pl,rr,ur,vr,pq){
+  const al=Math.sqrt(G*pl/rl),ar=Math.sqrt(G*pq/rr);
+  const El=pl/G1+0.5*rl*(ul*ul+vl*vl),Er=pq/G1+0.5*rr*(ur*ur+vr*vr);
+  const f0=rl*ul,f1=f0*ul+pl,f2=f0*vl,f3=ul*(El+pl);
+  const g0=rr*ur,g1=g0*ur+pq,g2=g0*vr,g3=ur*(Er+pq);
+  let s=SCH;
+  if(s===3){
+    const sl=Math.sqrt(rl),sr=Math.sqrt(rr),w=1/(sl+sr);
+    const u=(sl*ul+sr*ur)*w,v=(sl*vl+sr*vr)*w,H=(sl*(El+pl)/rl+sr*(Er+pq)/rr)*w,q2=u*u+v*v,c2=G1*(H-0.5*q2);
+    if(c2>1e-10){
+      const c=Math.sqrt(c2),r=sl*sr,du=ur-ul,dp=pq-pl;
+      const a1=(dp-r*c*du)/(2*c2),a2=(rr-rl)-dp/c2,a3=r*(vr-vl),a4=(dp+r*c*du)/(2*c2);
+      let l1=Math.abs(u-c),l2=Math.abs(u),l4=Math.abs(u+c);const d=0.1*c;
+      if(l1<d)l1=(l1*l1+d*d)/(2*d);if(l4<d)l4=(l4*l4+d*d)/(2*d);
+      const k1=l1*a1,k2=l2*a2,k3=l2*a3,k4=l4*a4;
+      FO[0]=0.5*(f0+g0-(k1+k2+k4));
+      FO[1]=0.5*(f1+g1-(k1*(u-c)+k2*u+k4*(u+c)));
+      FO[2]=0.5*(f2+g2-((k1+k2+k4)*v+k3));
+      FO[3]=0.5*(f3+g3-(k1*(H-u*c)+k2*0.5*q2+k3*v+k4*(H+u*c)));
+      return;
+    }
+    s=0;
+  }
+  if(s===0){
+    const S=Math.max(Math.abs(ul)+al,Math.abs(ur)+ar);
+    FO[0]=0.5*(f0+g0-S*(rr-rl));FO[1]=0.5*(f1+g1-S*(rr*ur-rl*ul));
+    FO[2]=0.5*(f2+g2-S*(rr*vr-rl*vl));FO[3]=0.5*(f3+g3-S*(Er-El));return;
+  }
+  const SL=Math.min(ul-al,ur-ar),SR=Math.max(ul+al,ur+ar);
+  if(SL>=0){FO[0]=f0;FO[1]=f1;FO[2]=f2;FO[3]=f3;return;}
+  if(SR<=0){FO[0]=g0;FO[1]=g1;FO[2]=g2;FO[3]=g3;return;}
+  if(s===1){
+    const d=1/(SR-SL),k=SL*SR;
+    FO[0]=(SR*f0-SL*g0+k*(rr-rl))*d;FO[1]=(SR*f1-SL*g1+k*(rr*ur-rl*ul))*d;
+    FO[2]=(SR*f2-SL*g2+k*(rr*vr-rl*vl))*d;FO[3]=(SR*f3-SL*g3+k*(Er-El))*d;return;
+  }
+  const sS=(pq-pl+rl*ul*(SL-ul)-rr*ur*(SR-ur))/(rl*(SL-ul)-rr*(SR-ur));
+  if(sS>=0){
+    const c=rl*(SL-ul)/(SL-sS);
+    FO[0]=f0+SL*(c-rl);FO[1]=f1+SL*(c*sS-rl*ul);FO[2]=f2+SL*(c*vl-rl*vl);
+    FO[3]=f3+SL*(c*(El/rl+(sS-ul)*(sS+pl/(rl*(SL-ul))))-El);
+  }else{
+    const c=rr*(SR-ur)/(SR-sS);
+    FO[0]=g0+SR*(c-rr);FO[1]=g1+SR*(c*sS-rr*ur);FO[2]=g2+SR*(c*vr-rr*vr);
+    FO[3]=g3+SR*(c*(Er/rr+(sS-ur)*(sS+pq/(rr*(SR-ur))))-Er);
+  }
+}
+function lim(a,b){
+  if(a*b<=0)return 0;
+  const s=a>0?1:-1,x=Math.abs(a),y=Math.abs(b);
+  if(LIM===0)return s*Math.min(x,y);
+  if(LIM===1)return 2*a*b/(a+b);
+  if(LIM===2)return s*Math.min(2*x,2*y,0.5*(x+y));
+  return s*Math.max(Math.min(2*x,y),Math.min(x,2*y));
+}
+
+// ---------- primitive variables and time step ----------
+let rmin=1;
+function prim(){
+  let smax=1e-9;rmin=1e9;
+  const [r,a,b,e]=Q;
+  for(let i=0;i<NC;i++){
+    if(sol[i])continue;
+    const ri=r[i],u=a[i]/ri,v=b[i]/ri,p=G1*(e[i]-0.5*ri*(u*u+v*v));
+    pr[i]=ri;pu[i]=u;pv[i]=v;pp[i]=p;
+    const c=Math.sqrt(G*p/ri),s=Math.abs(u)+Math.abs(v)+2*c;
+    if(s>smax)smax=s;if(ri<rmin)rmin=ri;
+  }
+  let dt=cfl/smax;
+  if(visc)dt=Math.min(dt,cfl*0.5*rmin/(mu*Math.max(4/3,G/PR)*2));
+  return dt;
+}
+
+// ---------- inviscid fluxes ----------
+let Fx=0,Fy=0;
+function sweep(dir){
+  const A=dir?pv:pu,B=dir?pu:pv,R0=RS[0],Rn=RS[dir?2:1],Rt=RS[dir?1:2],R3=RS[3];
+  const n=dir?NY:NX,m=dir?NX:NY,st=dir?NX:1,os=dir?1:NX,second=ORD===2;
+  const lowW=dir?botW:false,highW=dir?topW:false;
+  const add=(i,s)=>{R0[i]+=s*FO[0];Rn[i]+=s*FO[1];Rt[i]+=s*FO[2];R3[i]+=s*FO[3];};
+  const WX=WN[0],WY=WN[1];
+  // ghost state: fluid cell c mirrored about the true wall normal of solid cell w
+  const ghost=(c,w,sgn)=>{
+    let nx=WX[w],ny=WY[w];if(nx===0&&ny===0){if(dir)ny=sgn;else nx=sgn;}
+    const ux=pu[c],uy=pv[c],d=ux*nx+uy*ny,gx=ux-2*d*nx,gy=uy-2*d*ny;
+    return dir?[gy,gx]:[gx,gy];
+  };
+  const press=(c,s)=>{if(dir)Fy+=s*pp[c];else Fx+=s*pp[c];};
+  for(let o=0;o<m;o++){
+    const b=o*os;
+    for(let f=0;f<=n;f++){
+      const iL=b+(f-1)*st,iR=b+f*st;
+      if(f===0){
+        if(sol[iR])continue;
+        if(dir===0)riemann(1,M,0,1/G,pr[iR],A[iR],B[iR],pp[iR]);
+        else if(lowW)riemann(pr[iR],-A[iR],B[iR],pp[iR],pr[iR],A[iR],B[iR],pp[iR]);
+        else riemann(pr[iR],A[iR],B[iR],pp[iR],pr[iR],A[iR],B[iR],pp[iR]);
+        add(iR,1);continue;
+      }
+      if(f===n){
+        if(sol[iL])continue;
+        if(highW)riemann(pr[iL],A[iL],B[iL],pp[iL],pr[iL],-A[iL],B[iL],pp[iL]);
+        else riemann(pr[iL],A[iL],B[iL],pp[iL],pr[iL],A[iL],B[iL],pp[iL]);
+        add(iL,-1);continue;
+      }
+      const sL=sol[iL],sR=sol[iR];
+      if(sL&&sR)continue;
+      if(sL){const g=ghost(iR,iL,1);riemann(pr[iR],g[0],g[1],pp[iR],pr[iR],A[iR],B[iR],pp[iR]);add(iR,1);press(iR,-1);continue;}
+      if(sR){const g=ghost(iL,iR,-1);riemann(pr[iL],A[iL],B[iL],pp[iL],pr[iL],g[0],g[1],pp[iL]);add(iL,-1);press(iL,1);continue;}
+      let rl=pr[iL],ul=A[iL],vl=B[iL],pl=pp[iL],rr=pr[iR],ur=A[iR],vr=B[iR],pq=pp[iR];
+      if(second){
+        const iLL=iL-st,iRR=iR+st,okL=f>1&&!sol[iLL],okR=f<n-1&&!sol[iRR];
+        if(okL){
+          const a=rl+0.5*lim(rl-pr[iLL],rr-rl),b2=ul+0.5*lim(ul-A[iLL],ur-ul),c=vl+0.5*lim(vl-B[iLL],vr-vl),d=pl+0.5*lim(pl-pp[iLL],pq-pl);
+          if(a>0&&d>0){rl=a;ul=b2;vl=c;pl=d;}
+        }
+        if(okR){
+          const r0=pr[iR],u0=A[iR],v0=B[iR],p0=pp[iR],r1=pr[iL],u1=A[iL],v1=B[iL],p1=pp[iL];
+          const a=r0-0.5*lim(r0-r1,pr[iRR]-r0),b2=u0-0.5*lim(u0-u1,A[iRR]-u0),c=v0-0.5*lim(v0-v1,B[iRR]-v0),d=p0-0.5*lim(p0-p1,pp[iRR]-p0);
+          if(a>0&&d>0){rr=a;ur=b2;vr=c;pq=d;}
+        }
+      }
+      riemann(rl,ul,vl,pl,rr,ur,vr,pq);add(iL,-1);add(iR,1);
+    }
+  }
+}
+
+// ---------- viscous fluxes (laminar, adiabatic no-slip) ----------
+function viscous(){
+  const kc=mu*G/(G1*PR),Tinf=1/G;
+  for(let i=0;i<NC;i++){if(!sol[i]){VU[i]=pu[i];VV[i]=pv[i];VT[i]=pp[i]/pr[i];}}
+  for(let j=0;j<NY;j++)for(let x=0;x<NX;x++){
+    const i=x+j*NX;if(!sol[i])continue;
+    let n=0,su=0,sv=0,sT=0;
+    const nb=[x>0?i-1:-1,x<NX-1?i+1:-1,j>0?i-NX:-1,j<NY-1?i+NX:-1];
+    for(const k of nb)if(k>=0&&!sol[k]){n++;su+=pu[k];sv+=pv[k];sT+=pp[k]/pr[k];}
+    if(n){VU[i]=-su/n;VV[i]=-sv/n;VT[i]=sT/n;}else{VU[i]=0;VV[i]=0;VT[i]=Tinf;}
+  }
+  const [R0,R1,R2,R3]=RS;
+  for(let j=1;j<NY-1;j++)for(let x=1;x<NX;x++){
+    const iL=x-1+j*NX,iR=iL+1,fL=!sol[iL],fR=!sol[iR];
+    if(!fL&&!fR)continue;
+    const ux=VU[iR]-VU[iL],vx=VV[iR]-VV[iL],Tx=VT[iR]-VT[iL];
+    const uy=0.25*(VU[iR+NX]+VU[iL+NX]-VU[iR-NX]-VU[iL-NX]),vy=0.25*(VV[iR+NX]+VV[iL+NX]-VV[iR-NX]-VV[iL-NX]);
+    const txx=mu*(4/3*ux-2/3*vy),txy=mu*(uy+vx),uf=0.5*(VU[iL]+VU[iR]),vf=0.5*(VV[iL]+VV[iR]);
+    const e=uf*txx+vf*txy+kc*Tx;
+    if(fL){R1[iL]+=txx;R2[iL]+=txy;R3[iL]+=e;}
+    if(fR){R1[iR]-=txx;R2[iR]-=txy;R3[iR]-=e;}
+    if(fL&&!fR){Fx-=txx;Fy-=txy;}else if(fR&&!fL){Fx+=txx;Fy+=txy;}
+  }
+  for(let j=1;j<NY;j++)for(let x=1;x<NX-1;x++){
+    const iL=x+(j-1)*NX,iR=iL+NX,fL=!sol[iL],fR=!sol[iR];
+    if(!fL&&!fR)continue;
+    const uy=VU[iR]-VU[iL],vy=VV[iR]-VV[iL],Ty=VT[iR]-VT[iL];
+    const ux=0.25*(VU[iR+1]+VU[iL+1]-VU[iR-1]-VU[iL-1]),vx=0.25*(VV[iR+1]+VV[iL+1]-VV[iR-1]-VV[iL-1]);
+    const tyy=mu*(4/3*vy-2/3*ux),txy=mu*(uy+vx),uf=0.5*(VU[iL]+VU[iR]),vf=0.5*(VV[iL]+VV[iR]);
+    const e=uf*txy+vf*tyy+kc*Ty;
+    if(fL){R1[iL]+=txy;R2[iL]+=tyy;R3[iL]+=e;}
+    if(fR){R1[iR]-=txy;R2[iR]-=tyy;R3[iR]-=e;}
+    if(fL&&!fR){Fx-=txy;Fy-=tyy;}else if(fR&&!fL){Fx+=txy;Fy+=tyy;}
+  }
+}
+function residual(){
+  for(const r of RS)r.fill(0);
+  Fx=0;Fy=0;sweep(0);sweep(1);if(visc)viscous();
+}
+
+// ---------- time step ----------
+function fix(i){
+  const r=Q[0];if(!(r[i]>1e-3))r[i]=1e-3;
+  const ke=0.5*(Q[1][i]**2+Q[2][i]**2)/r[i];
+  if(!(G1*(Q[3][i]-ke)>1e-4))Q[3][i]=1e-4/G1+ke;
+}
+let lastDt=1;
+function step(){
+  const dt=prim();lastDt=dt;
+  for(let k=0;k<4;k++)Q0[k].set(Q[k]);
+  const ns=+$('time').value;
+  const W=ns===1?[[1,0]]:ns===2?[[1,0],[0.5,0.5]]:[[1,0],[0.75,0.25],[1/3,2/3]];
+  for(let s=0;s<ns;s++){
+    if(s)prim();
+    residual();
+    if(s===0){
+      let sr=0,n=0;const R=RS[0];for(let i=0;i<NC;i++)if(!sol[i]){sr+=R[i]*R[i];n++;}
+      var rms=Math.sqrt(sr/n);var bx=Fx,by=Fy;
+    }
+    const [a,b]=W[s];const c=s===0?1:b;
+    for(let k=0;k<4;k++){
+      const q=Q[k],q0=Q0[k],r=RS[k];
+      if(s===0){for(let i=0;i<NC;i++)if(!sol[i])q[i]=q0[i]+dt*r[i];}
+      else for(let i=0;i<NC;i++)if(!sol[i])q[i]=a*q0[i]+c*(q[i]+dt*r[i]);
+    }
+    for(let i=0;i<NC;i++)if(!sol[i])fix(i);
+  }
+  steps++;tim+=dt;
+  const qd=0.5*M*M*L,cl=by/qd,cd=bx/qd,k=steps<50?0.2:0.02;
+  if(Number.isFinite(cl)){clS+=(cl-clS)*k;cdS+=(cd-cdS)*k;}
+  return rms;
+}
+
+// ---------- geometry ----------
+const XS=Array.from({length:48},(_,k)=>(1-Math.cos(Math.PI*k/47))/2);
+function polyFromSurf(xs,yu,yl){const P=[];for(let k=xs.length-1;k>=0;k--)P.push([xs[k],yu[k]]);for(let k=1;k<xs.length;k++)P.push([xs[k],yl[k]]);return P;}
+function naca4(code){
+  const c=code.replace(/\D/g,'').padStart(4,'0').slice(-4),m=+c[0]/100,p=+c[1]/10,t=(+c.slice(2)||12)/100;
+  const yu=[],yl=[];
+  for(const x of XS){
+    const yt=5*t*(0.2969*Math.sqrt(x)-0.126*x-0.3516*x*x+0.2843*x**3-0.1015*x**4);
+    let yc=0;if(m>0&&p>0)yc=x<p?m/(p*p)*(2*p*x-x*x):m/((1-p)**2)*(1-2*p+2*p*x-x*x);
+    yu.push(yc+yt);yl.push(yc-yt);
+  }
+  return polyFromSurf(XS,yu,yl);
+}
+function naca5(code){
+  const c=code.replace(/\D/g,'').padStart(5,'0').slice(-5),cl=+c[0]*0.15,P=+c[1],t=(+c.slice(3)||12)/100;
+  const T={1:[0.058,361.4],2:[0.126,51.64],3:[0.2025,15.957],4:[0.29,6.643],5:[0.391,3.23]}[P]||[0.2025,15.957];
+  const [m,k1]=T,sc=cl/0.3,yu=[],yl=[];
+  for(const x of XS){
+    const yt=5*t*(0.2969*Math.sqrt(x)-0.126*x-0.3516*x*x+0.2843*x**3-0.1015*x**4);
+    const yc=sc*(x<m?k1/6*(x**3-3*m*x*x+m*m*(3-m)*x):k1*m**3/6*(1-x));
+    yu.push(yc+yt);yl.push(yc-yt);
+  }
+  return polyFromSurf(XS,yu,yl);
+}
+function parseDat(txt){
+  const lines=txt.split(/\r?\n/);let pts=[];
+  for(const ln of lines){const v=ln.match(/[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?/g);if(v&&v.length>=2&&/^\s*[-+.\d]/.test(ln))pts.push([+v[0],+v[1]]);}
+  if(pts.length<4)return null;
+  let up,lo;
+  if(pts[0][0]>1.5&&pts[0][1]>1.5){const nu=pts[0][0]|0;pts=pts.slice(1);up=pts.slice(0,nu).reverse();lo=pts.slice(nu);}
+  else{let k=0;pts.forEach((p,i)=>{if(p[0]<pts[k][0])k=i;});up=pts.slice(0,k+1);lo=pts.slice(k);}
+  const all=up.concat(lo),le=Math.min(...all.map(p=>p[0])),te=Math.max(...all.map(p=>p[0])),c=te-le;
+  if(!(c>0))return null;
+  const P=up.concat(lo.slice(1)).map(p=>[(p[0]-le)/c,p[1]/c]);
+  return P;
+}
+function inPoly(x,y,P){
+  let c=false;
+  for(let a=0,b=P.length-1;a<P.length;b=a++){
+    const [xa,ya]=P[a],[xb,yb]=P[b];
+    if((ya>y)!==(yb>y)&&x<(xb-xa)*(y-ya)/(yb-ya)+xa)c=!c;
+  }
+  return c;
+}
+const SH={
+  db:{kind:'foil',size:50,aoa:2.8},naca4:{kind:'foil',size:50,aoa:2},naca5:{kind:'foil',size:50,aoa:2},paste:{kind:'foil',size:50,aoa:0},
+  diamond:{kind:'foil',size:45,aoa:0,par:['Thickness t/c','%',2,20,8]},biconvex:{kind:'foil',size:45,aoa:0,par:['Thickness t/c','%',2,20,8]},
+  wedge:{kind:'foil',size:40,aoa:0,par:['Half-angle θ','°',3,30,10]},plate:{kind:'foil',size:45,aoa:5},
+  cyl:{kind:'bluff',size:20,aoa:0},ellipse:{kind:'bluff',size:40,aoa:0,par:['Thickness ratio','%',15,100,40]},square:{kind:'bluff',size:18,aoa:0},
+  ramp:{kind:'wall',size:30,par:['Ramp angle θ','°',5,35,15]},step:{kind:'wall',size:30,par:['Step height','% of tunnel',8,40,20]},bump:{kind:'wall',size:60,par:['Bump height','% of chord',3,15,10]}
+};
+function curPoly(s,par){
+  if(s==='naca4')return naca4($('code').value);
+  if(s==='naca5')return naca5($('code').value);
+  if(s==='paste')return pastePoly;
+  if(s==='db'){const a=DB&&DB.find(d=>d.id===$('dbs').value);return a?polyFromSurf(XS,a.u.map(v=>v/1e4),a.l.map(v=>v/1e4)):null;}
+  const t=par/100;
+  if(s==='diamond')return[[0,0],[0.5,t/2],[1,0],[0.5,-t/2]];
+  if(s==='biconvex'){const P=[];for(let k=24;k>=0;k--){const x=k/24;P.push([x,2*t*x*(1-x)]);}for(let k=1;k<24;k++){const x=k/24;P.push([x,-2*t*x*(1-x)]);}return P;}
+  if(s==='wedge'){const h=Math.tan(par*Math.PI/180);return[[0,0],[1,h],[1,-h]];}
+  if(s==='plate')return[[0,0.01],[1,0.01],[1,-0.01],[0,-0.01]];
+  return null;
+}
+function build(){
+  sol.fill(0);
+  const s=$('shape').value,D=SH[s],par=+$('par').value,al=+$('aoa').value*Math.PI/180,ca=Math.cos(al),sa=Math.sin(al);
+  L=Math.max(6,Math.round(+$('size').value/100*NY));
+  const cy=NY/2+0.31;body={s,kind:D.kind,cy,al};
+  const w=D.kind==='wall',mark=(fn,x0,x1,y0,y1)=>{for(let j=Math.max(w?0:1,Math.floor(y0));j<=Math.min(NY-2,Math.ceil(y1));j++)for(let i=Math.max(1,Math.floor(x0));i<=Math.min(w?NX-1:NX-2,Math.ceil(x1));i++)if(fn(i+0.5,j+0.5))sol[i+j*NX]=1;};
+  if(D.kind==='foil'){
+    const P=curPoly(s,par);if(!P)return false;
+    const xq=NX*0.3;body.xq=xq;body.P=P;
+    mark((X,Y)=>{const X0=X-xq,Y0=Y-cy,xb=(X0*ca-Y0*sa)/L+0.25,yb=(X0*sa+Y0*ca)/L;return xb>=-0.01&&xb<=1.01&&inPoly(xb,yb,P);},xq-L,xq+L,cy-L*0.7,cy+L*0.7);
+  }else if(D.kind==='bluff'){
+    const xc=NX*0.3,R=L/2,e=par/100;body.xq=xc;
+    if(s==='cyl')mark((X,Y)=>(X-xc)**2+(Y-cy)**2<=R*R,xc-R-1,xc+R+1,cy-R-1,cy+R+1);
+    else mark((X,Y)=>{const X0=X-xc,Y0=Y-cy,a=X0*ca-Y0*sa,b=X0*sa+Y0*ca;return s==='square'?Math.abs(a)<=R&&Math.abs(b)<=R:(a/R)**2+(b/(R*e))**2<=1;},xc-L,xc+L,cy-L,cy+L);
+  }else{
+    const x0=Math.round(NX*0.3);
+    if(s==='ramp'){const t=Math.tan(par*Math.PI/180);mark((X,Y)=>X>x0&&Y<Math.min((X-x0)*t,NY*0.6),x0,NX,0,NY*0.6);body.L=L=Math.round(NY*0.3);}
+    else if(s==='step'){const h=par/100*NY;mark((X,Y)=>X>x0&&Y<h,x0,NX,0,h);L=Math.round(h);}
+    else{const h=par/100*L,R=(L*L/4+h*h)/(2*h);mark((X,Y)=>X>x0&&X<x0+L&&Y<h-R+Math.sqrt(Math.max(0,R*R-(X-x0-L/2)**2)),x0,x0+L,0,h+1);}
+  }
+  normals();
+  return true;
+}
+
+// outward wall normals from the gradient of the solid indicator (5×5 window)
+function normals(){
+  const [WX,WY]=WN;WX.fill(0);WY.fill(0);
+  const S=(x,y)=>{x=Math.max(0,Math.min(NX-1,x));y=Math.max(0,Math.min(NY-1,y));return sol[x+y*NX];};
+  for(let j=0;j<NY;j++)for(let x=0;x<NX;x++){
+    const i=x+j*NX;if(!sol[i])continue;
+    if(!((x>0&&!sol[i-1])||(x<NX-1&&!sol[i+1])||(j>0&&!sol[i-NX])||(j<NY-1&&!sol[i+NX])))continue;
+    let gx=0,gy=0;
+    for(let b=-2;b<=2;b++)for(let a=-2;a<=2;a++){const v=S(x+a,j+b),w=1/(a*a+b*b||1);gx+=v*a*w;gy+=v*b*w;}
+    const m=Math.hypot(gx,gy);if(m>0.6){WX[i]=-gx/m;WY[i]=-gy/m;}
+  }
+}
+
+// ---------- theory ----------
+function betaFor(Mn,th){
+  const f=b=>Math.atan(2/Math.tan(b)*(Mn*Mn*Math.sin(b)**2-1)/(Mn*Mn*(G+Math.cos(2*b))+2));
+  let b0=Math.asin(1/Mn),bm=b0,tm=0;
+  for(let b=b0;b<Math.PI/2;b+=0.0005){const t=f(b);if(t>tm){tm=t;bm=b;}}
+  if(th>tm)return{det:true,tm};
+  let lo=b0,hi=bm;for(let k=0;k<60;k++){const mid=(lo+hi)/2;if(f(mid)<th)lo=mid;else hi=mid;}
+  return{b:(lo+hi)/2,tm};
+}
+function theory(){
+  const s=$('shape').value,par=+$('par').value,a=+$('aoa').value*Math.PI/180,d=x=>(x*180/Math.PI).toFixed(1)+'°';
+  let t='';
+  if((s==='wedge'&&Math.abs(a)<1e-6)||s==='ramp'){
+    const th=par*Math.PI/180;
+    if(M<=1)t='Oblique-shock theory needs supersonic flow. Raise the Mach number above 1.';
+    else{const r=betaFor(M,th);t=r.det?`θ–β–M: θ = ${par}° is above θ<sub>max</sub> = ${d(r.tm)} at Ma ${M.toFixed(2)}, so the shock detaches and stands off ahead of the ${s==='ramp'?'corner':'nose'}.`:`θ–β–M theory (weak solution): shock angle β = ${d(r.b)} for θ = ${par}° at Ma ${M.toFixed(2)}. Compare with the shock in the schlieren view.`;}
+  }else if(['diamond','biconvex','plate'].includes(s)&&M>1.05){
+    const B=Math.sqrt(M*M-1),tc=s==='plate'?0:par/100,cdT=s==='diamond'?4*tc*tc/B:s==='biconvex'?16*tc*tc/(3*B):0;
+    t=`Linear (Ackeret) supersonic theory: C<sub>l</sub> = 4α/√(Ma²−1) = ${(4*a/B).toFixed(3)}, wave drag C<sub>d</sub> = ${(4*a*a/B+cdT).toFixed(4)}.`;
+  }else if(SH[s].kind==='foil'&&M<0.7&&s!=='wedge'){
+    t=`Thin-airfoil theory with the Prandtl–Glauert correction: C<sub>l</sub> ≈ 2π(α − α<sub>L=0</sub>)/√(1−Ma²) = ${(2*Math.PI*a/Math.sqrt(1-M*M)).toFixed(3)} for the symmetric part. Camber adds to this.`;
+  }else if(SH[s].kind==='foil'&&M>=0.7&&M<1.05){
+    t='Transonic: linear theory breaks down here. Look for the supersonic pocket and the shock that closes it, and watch C<sub>d</sub> rise (drag divergence). Transonic flow takes a long time to settle (t·U∞/L of 10 or more), so raise the steps per frame and watch the residual plot.';
+  }
+  $('theory').innerHTML=t;
+}
+
+// ---------- colours ----------
+let LK='',PAL;
+function isDark(){const t=document.documentElement.dataset.theme;return t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);}
+function ramp(stops){const o=new Uint8Array(768),n=stops.length-1;for(let j=0;j<256;j++){const t=j/255*n,s=Math.min(n-1,Math.floor(t)),f=t-s;for(let c=0;c<3;c++)o[j*3+c]=stops[s][c]+(stops[s+1][c]-stops[s][c])*f;}return o;}
+function pal(){
+  const k=isDark()?'d':'l';if(k===LK)return;LK=k;const dk=k==='d';
+  const F=dk?[13,14,24]:[255,255,255];
+  PAL={F,solid:dk?[226,226,236]:[20,17,15],line:dk?[255,200,40]:[230,150,0],
+    div:ramp(dk?[[60,90,255],[22,30,70],[13,14,24],[90,24,40],[255,96,110]]:[[20,34,170],[120,140,250],[255,255,255],[245,130,140],[170,16,40]]),
+    seq:ramp(dk?[[13,14,24],[30,44,150],[96,146,255],[240,244,255]]:[[255,255,255],[168,184,255],[29,43,216],[12,14,46]]),
+    sch:ramp(dk?[[13,14,24],[230,232,240]]:[[255,255,255],[20,17,15]]),
+    hot:ramp(dk?[[13,14,24],[150,30,60],[255,130,80],[255,240,200]]:[[255,255,255],[255,190,140],[214,60,50],[90,10,30]])};
+}
+let scaleTxt=['',''];
+function render(){
+  pal();const v=$('view').value,d=img.data,P=PAL;
+  let T,f;
+  const Mmax=Math.max(1.5,M*1.6);
+  if(v==='mach'){T=P.div;f=i=>{const m=Math.sqrt(pu[i]**2+pv[i]**2)/Math.sqrt(G*pp[i]/pr[i]);return m<1?0.5*m:0.5+0.5*Math.min(1,(m-1)/(Mmax-1));};scaleTxt=['Ma 0','Ma '+Mmax.toFixed(1)+' (white = Ma 1)'];}
+  else if(v==='cp'){T=P.div;const q=0.5*M*M,lim=M>1?1:1.5;f=i=>0.5+0.5*Math.max(-1,Math.min(1,(pp[i]-1/G)/q/lim));scaleTxt=['C<sub>p</sub> −'+lim,'+'+lim];}
+  else if(v==='rho'){T=P.seq;const hi=M>1?1+M:1.6,lo=M>1?0.3:0.5;f=i=>(pr[i]-lo)/(hi-lo);scaleTxt=['ρ/ρ∞ '+lo,hi.toFixed(1)];}
+  else if(v==='temp'){T=P.hot;const t0=1/G,hi=1+0.2*M*M;f=i=>(pp[i]/pr[i]/t0-0.85)/(hi-0.85);scaleTxt=['T/T∞ 0.85',hi.toFixed(2)];}
+  else if(v==='vort'){T=P.div;const k=L/M;f=i=>0.5+0.5*Math.tanh((pv[i+1]-pv[i-1]-pu[i+NX]+pu[i-NX])*0.5*k/4);scaleTxt=['clockwise','anticlockwise'];}
+  else{
+    T=P.sch;let gm=1e-9;const g=new Float32Array(NC);
+    for(let j=1;j<NY-1;j++)for(let x=1;x<NX-1;x++){const i=x+j*NX;if(sol[i]||sol[i-1]||sol[i+1]||sol[i-NX]||sol[i+NX])continue;const a=Math.hypot(pr[i+1]-pr[i-1],pr[i+NX]-pr[i-NX]);g[i]=a;if(a>gm)gm=a;}
+    f=i=>1-Math.exp(-12*g[i]/gm);scaleTxt=['uniform','strong gradient'];
+  }
+  const sonic=$('sonic').checked,mach=i=>(pu[i]**2+pv[i]**2)/(G*pp[i]/pr[i]);
+  for(let j=0;j<NY;j++)for(let x=0;x<NX;x++){
+    const i=x+j*NX,o=(x+(NY-1-j)*NX)*4;let c;
+    if(sol[i])c=P.solid;
+    else if(x===0||j===0||x===NX-1||j===NY-1)c=P.F;
+    else{
+      if(sonic&&!sol[i+1]&&!sol[i+NX]){const m=mach(i)-1;if(m*(mach(i+1)-1)<0||m*(mach(i+NX)-1)<0){d[o]=P.line[0];d[o+1]=P.line[1];d[o+2]=P.line[2];d[o+3]=255;continue;}}
+      let t=f(i);t=t>1?1:t<0?0:t;if(!(t===t))t=0;const k=Math.round(t*255)*3;
+      d[o]=T[k];d[o+1]=T[k+1];d[o+2]=T[k+2];d[o+3]=255;continue;
+    }
+    d[o]=c[0];d[o+1]=c[1];d[o+2]=c[2];d[o+3]=255;
+  }
+  cx.putImageData(img,0,0);
+  $('bar').style.background=`linear-gradient(90deg,${[0,0.25,0.5,0.75,1].map(t=>{const k=Math.round(t*255)*3;return`rgb(${T[k]},${T[k+1]},${T[k+2]})`;}).join(',')})`;
+  $('bar0').innerHTML=scaleTxt[0];$('bar1').innerHTML=scaleTxt[1];
+}
+
+// ---------- probe ----------
+let prof=null;
+function probe(){
+  prof=null;
+  if(!$('probe').checked||body.kind!=='foil')return;
+  const xc=+$('px').value,X=body.xq+(xc-0.25)*L*Math.cos(body.al),i=Math.round(X);
+  if(i<1||i>=NX-1)return;
+  let js=-1;for(let j=NY-2;j>0;j--)if(sol[i+j*NX]){js=j;break;}
+  if(js<0)return;
+  const H=Math.min(NY-2-js,Math.max(20,Math.round(L*0.35))),s=[];
+  for(let k=1;k<=H;k++){const c=i+(js+k)*NX;s.push(Math.hypot(pu[c],pv[c])/M);}
+  const ue=Math.max(...s);let d99=s.findIndex(v=>v>=0.99*ue);if(d99<0)d99=H;
+  prof={i,js,H,s,ue,d99:d99+0.5};
+}
+
+// ---------- plots ----------
+function setup(c){const r=devicePixelRatio||1,W=Math.round(c.clientWidth*r),H=Math.round(c.clientHeight*r);if(c.width!==W||c.height!==H){c.width=W;c.height=H;}const g=c.getContext('2d');g.clearRect(0,0,W,H);return[g,W,H,r];}
+function plots(){
+  const cs=getComputedStyle(document.body),acc=cs.getPropertyValue('--acc'),mut=cs.getPropertyValue('--mut'),line=cs.getPropertyValue('--line');
+  {const [g,W,H,r]=setup($('res'));g.font=12*r+'px Inter,sans-serif';
+   if(resH.length>1){
+    let lo=Infinity,hi=-Infinity;for(const v of resH){if(v<lo)lo=v;if(v>hi)hi=v;}lo=Math.floor(lo);hi=Math.ceil(hi);if(hi<=lo)hi=lo+1;
+    g.fillStyle=mut;g.strokeStyle=line;g.lineWidth=r;
+    for(let e=lo;e<=hi;e++){const y=H-6*r-(e-lo)/(hi-lo)*(H-20*r);g.beginPath();g.moveTo(44*r,y);g.lineTo(W,y);g.stroke();g.fillText('1e'+e,4*r,y+4*r);}
+    g.strokeStyle=acc;g.lineWidth=1.6*r;g.beginPath();
+    resH.forEach((v,k)=>{const x=44*r+(W-48*r)*k/(resH.length-1),y=H-6*r-(v-lo)/(hi-lo)*(H-20*r);k?g.lineTo(x,y):g.moveTo(x,y);});g.stroke();
+   }}
+  {const [g,W,H,r]=setup($('blp'));g.font=12*r+'px Inter,sans-serif';g.fillStyle=mut;
+   if(!prof){g.fillText($('probe').checked?'The probe needs an airfoil-type body.':'Turn on the boundary-layer probe to see the profile.',8*r,20*r);}
+   else{
+    const xm=Math.max(1.2,prof.ue*1.05),l=40*r,b=H-20*r,tp=10*r,X=v=>l+(W-l-10*r)*v/xm,Y=k=>b-(b-tp)*k/prof.H;
+    g.strokeStyle=line;g.lineWidth=r;g.beginPath();g.moveTo(l,tp);g.lineTo(l,b);g.lineTo(W,b);g.stroke();
+    g.fillText('0',l-4*r,b+14*r);g.fillText(xm.toFixed(1),X(xm)-14*r,b+14*r);g.fillText('speed/U∞',W/2,b+14*r);
+    g.save();g.translate(12*r,b);g.rotate(-Math.PI/2);g.fillText('height above surface (cells)',0,0);g.restore();
+    g.beginPath();g.setLineDash([4*r,4*r]);g.moveTo(l,Y(prof.d99));g.lineTo(W,Y(prof.d99));g.stroke();g.setLineDash([]);
+    g.fillText(`δ99 ≈ ${(prof.d99/L).toFixed(3)} c`,W-110*r,Y(prof.d99)-4*r);
+    g.strokeStyle=acc;g.lineWidth=2*r;g.beginPath();g.moveTo(l,b);
+    prof.s.forEach((v,k)=>g.lineTo(X(v),Y(k+0.5)));g.stroke();
+   }}
+}
+function overlay(){
+  const r=devicePixelRatio||1,W=Math.round(ov.clientWidth*r),H=Math.round(ov.clientHeight*r);
+  if(ov.width!==W||ov.height!==H){ov.width=W;ov.height=H;}
+  ox.clearRect(0,0,W,H);if(!prof)return;
+  const sx=W/NX,sy=H/NY,x=(prof.i+0.5)*sx;
+  ox.strokeStyle=getComputedStyle(document.body).getPropertyValue('--acc');ox.lineWidth=2*r;
+  ox.beginPath();ox.moveTo(x,(NY-1-prof.js)*sy);ox.lineTo(x,(NY-1-prof.js-prof.H)*sy);ox.stroke();
+}
+
+// ---------- readouts ----------
+function readouts(){
+  $('oM').textContent=M.toFixed(2);
+  $('oRe').textContent=visc?Math.round(+$('reO').textContent.replace(/,/g,'')).toLocaleString('en-GB'):'∞';
+  $('oReN').textContent=visc?'Reynolds number':'Reynolds number (inviscid)';
+  const ok=steps>20&&body.kind!=='wall';
+  $('oCl').textContent=ok?clS.toFixed(3):'–';$('oCd').textContent=ok?cdS.toFixed(4):'–';
+  $('oT').textContent=(tim*M/L).toFixed(2);
+}
+function msg(t){$('msg').textContent=t;msgT=performance.now();}
+
+// ---------- parameters ----------
+const reOf=v=>Math.round(100*Math.pow(500,v/100)/10)*10;
+const reSlider=r=>Math.round(100*Math.log(r/100)/Math.log(500));
+function params(){
+  M=+$('mach').value;SCH=+$('flux').value;ORD=+$('rec').value;LIM=+$('lim').value;cfl=+$('cfl').value;
+  visc=$('wall').value==='ns';const s=$('shape').value;
+  topW=$('tb').value==='wall';botW=topW||SH[s].kind==='wall';
+  const Re=reOf(+$('re').value);mu=M*L/Re;
+  $('machO').textContent=M.toFixed(2);$('reO').textContent=Re.toLocaleString('en-GB');$('cflO').textContent=cfl.toFixed(2);
+  $('spfO').textContent=$('spf').value;$('sizeO').textContent=$('size').value+'%';$('aoaO').textContent=(+$('aoa').value).toFixed(2)+'°';
+  $('pxO').textContent=(+$('px').value).toFixed(2);
+  const D=SH[s];if(D.par)$('parO').textContent=$('par').value+(D.par[1]==='°'?'°':' '+D.par[1]);
+  $('rew').hidden=!visc;$('lim').disabled=ORD===1;
+  theory();
+}
+function showFor(s){
+  const D=SH[s];
+  $('dbw').hidden=s!=='db';$('codew').hidden=!(s==='naca4'||s==='naca5');$('pastew').hidden=s!=='paste';
+  $('parw').hidden=!D.par;$('aoaw').hidden=D.kind==='wall';$('sizew').hidden=s==='ramp'||s==='step';
+  if(D.par){$('parL').textContent=D.par[0];const p=$('par');p.min=D.par[2];p.max=D.par[3];}
+  $('code').maxLength=s==='naca5'?5:4;
+}
+function rebuild(){
+  if(!build()){msg($('shape').value==='db'?'Loading airfoils…':'Paste coordinates and press “Use these coordinates”.');return;}
+  params();initFlow();prim();render();probe();
+}
+
+// ---------- airfoil database ----------
+function loadDB(){
+  if(DB)return Promise.resolve();
+  if(dbLoading)return dbLoading;
+  dbLoading=(async()=>{
+    try{
+      const res=await fetch('airfoils.json');const rd=res.body.getReader();let got=0,chunks=[];
+      for(;;){const {done,value}=await rd.read();if(done)break;chunks.push(value);got+=value.length;$('dbn').textContent=`Loading the database… ${(got/1024|0)} KB`;}
+      const txt=new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
+      DB=JSON.parse(txt);$('dbn').textContent=`${DB.length.toLocaleString('en-GB')} airfoils. Type to filter by name or file name.`;
+      fillList();
+    }catch(e){$('dbn').textContent='The airfoil database could not be loaded. The NACA generators and pasted coordinates still work.';}
+  })();
+  return dbLoading;
+}
+function fillList(keep){
+  if(!DB)return;
+  const q=$('dbq').value.trim().toLowerCase().replace(/[\s()-]/g,''),sel=$('dbs'),cur=keep||sel.value||'rae2822';
+  const hits=DB.filter(d=>!q||(d.id+d.n).toLowerCase().replace(/[\s()-]/g,'').includes(q)).slice(0,300);
+  if(!hits.some(d=>d.id===cur)){const c=DB.find(d=>d.id===cur);if(c&&!q)hits.unshift(c);}
+  sel.innerHTML='';
+  for(const d of hits){const o=document.createElement('option');o.value=d.id;o.textContent=`${d.n} (${d.id})`;sel.appendChild(o);}
+  if(hits.some(d=>d.id===cur))sel.value=cur;else if(hits.length)sel.selectedIndex=0;
+}
+
+// ---------- loop ----------
+function frame(){
+  if(running&&body.kind){
+    const spf=+$('spf').value;let r;
+    for(let k=0;k<spf;k++)r=step();
+    let bad=!Number.isFinite(r)||lastDt<0.03*cfl/(M+2);
+    if(!bad)for(let i=0;i<NC;i+=97)if(!sol[i]&&!(Q[0][i]>0&&Q[0][i]<1e3)){bad=true;break;}
+    if(bad){
+      initFlow();$('cfl').value=Math.max(0.1,cfl-0.15).toFixed(2);params();
+      msg('The solution blew up, so the flow was restarted with a lower CFL. Rusanov or minmod is more robust for strong shocks.');
+    }else{resH.push(Math.log10(Math.max(r,1e-14)));if(resH.length>600)resH.shift();}
+    prim();render();probe();readouts();plots();
+  }
+  overlay();
+  if(msgT&&performance.now()-msgT>7000){$('msg').textContent='';msgT=0;}
+  requestAnimationFrame(frame);
+}
+
+// ---------- controls ----------
+$('shape').addEventListener('change',e=>{
+  const s=$('shape').value,D=SH[s];showFor(s);
+  if(e.isTrusted){$('size').value=D.size;if(D.aoa!==undefined)$('aoa').value=D.aoa;if(D.par)$('par').value=D.par[4];if(s==='naca5')$('code').value='23012';if(s==='naca4')$('code').value='2412';}
+  if(s==='db')loadDB().then(rebuild);else rebuild();
+});
+['size','aoa','par'].forEach(id=>$(id).addEventListener('input',rebuild));
+$('code').addEventListener('input',rebuild);
+$('dbs').addEventListener('change',rebuild);
+$('dbq').addEventListener('input',()=>{fillList();rebuild();});
+$('pasteGo').addEventListener('click',()=>{pastePoly=parseDat($('paste').value);if(!pastePoly)msg('Those coordinates could not be read. Use two numbers per line, x and y.');rebuild();});
+['mach','wall','re','tb'].forEach(id=>$(id).addEventListener('input',()=>{params();initFlow();}));
+['flux','rec','lim','time','cfl','spf','px'].forEach(id=>$(id).addEventListener('input',params));
+['probe'].forEach(id=>$(id).addEventListener('change',()=>{probe();plots();}));
+$('grid').addEventListener('change',()=>{alloc();rebuild();});
+$('view').addEventListener('change',()=>{prim();render();});
+$('sonic').addEventListener('change',()=>{prim();render();});
+$('play').addEventListener('click',()=>{running=!running;$('play').textContent=running?'Pause':'Play';});
+$('reset').addEventListener('click',()=>{initFlow();prim();render();});
+const PRE={
+  agard:{shape:'naca4',code:'0012',size:50,aoa:1.25,mach:0.8,wall:'euler',view:'mach'},
+  rae:{shape:'db',db:'rae2822',size:50,aoa:2.8,mach:0.73,wall:'euler',view:'cp'},
+  diamond:{shape:'diamond',par:8,size:45,aoa:0,mach:2,wall:'euler',view:'sch'},
+  wedge:{shape:'wedge',par:10,size:40,aoa:0,mach:2.5,wall:'euler',view:'sch'},
+  bow:{shape:'cyl',size:20,aoa:0,mach:3,wall:'euler',view:'mach',flux:'0'},
+  step:{shape:'step',par:20,mach:3,wall:'euler',view:'rho'},
+  ramp:{shape:'ramp',par:15,mach:3,wall:'euler',view:'sch'},
+  bl:{shape:'naca4',code:'0012',size:55,aoa:0,mach:0.5,wall:'ns',re:2000,view:'mach',probe:true}
+};
+$('pre').addEventListener('click',async e=>{
+  const p=PRE[e.target.dataset?.p];if(!p)return;
+  $('shape').value=p.shape;showFor(p.shape);
+  if(p.code)$('code').value=p.code;if(p.par)$('par').value=p.par;if(p.size)$('size').value=p.size;if(p.aoa!==undefined)$('aoa').value=p.aoa;
+  $('mach').value=p.mach;$('wall').value=p.wall;$('view').value=p.view;$('flux').value=p.flux||'2';
+  if(p.re)$('re').value=reSlider(p.re);if(p.probe)$('probe').checked=true;
+  $('rec').value='2';$('lim').value='1';$('time').value='2';$('cfl').value='0.5';
+  if(p.db){await loadDB();$('dbq').value='';fillList(p.db);$('dbs').value=p.db;}
+  rebuild();if(!running){running=true;$('play').textContent='Pause';}
+});
+
+alloc();$('re').value=reSlider(2000);
+$('shape').value='naca4';showFor('naca4');
+rebuild();loadDB();
+requestAnimationFrame(frame);
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

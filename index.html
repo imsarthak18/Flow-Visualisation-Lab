@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow lab</title>
+<meta name="description" content="Two browser-based fluid dynamics simulators: a lattice Boltzmann wind tunnel for incompressible flow and a finite-volume solver for compressible, transonic and supersonic flow.">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Spectral:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#ecebf2);--mut:light-dark(#5b6070,#9ea3b8);--line:light-dark(#e2e4eb,#262a40);--acc:light-dark(#1d2bd8,#8f9aff);--pan:light-dark(#f4f5f9,#14162a)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Inter,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:48px 16px}
+h1{font:500 clamp(36px,6vw,56px)/1.05 Spectral,Georgia,serif;margin:0 0 12px}
+p{color:var(--mut);max-width:62ch;margin:0 0 32px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+a.card{display:block;padding:24px;border:1px solid var(--line);border-radius:12px;background:var(--pan);color:inherit;text-decoration:none}
+a.card:hover,a.card:focus-visible{border-color:var(--acc);outline:none}
+a.card h2{font:500 28px/1.1 Spectral,Georgia,serif;margin:0 0 8px}
+a.card span{color:var(--acc);font-weight:600}
+a.card p{margin:0 0 14px}
+footer{margin-top:40px;font-size:14px;color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>Flow lab</h1>
+<p>Two fluid dynamics simulators that run entirely in your browser. No installation is needed.</p>
+<div class="cards">
+  <a class="card" href="incompressible/">
+    <h2>Incompressible wind tunnel</h2>
+    <p>A lattice Boltzmann (D2Q9) solver. Flow past cylinders and NACA airfoils, Kármán vortex streets, and obstacles you draw yourself, with lift, drag and Strouhal number.</p>
+    <span>Open →</span>
+  </a>
+  <a class="card" href="compressible/">
+    <h2>Compressible flow</h2>
+    <p>A finite-volume Euler / Navier–Stokes solver from Mach 0.3 to 4. Choose the Riemann solver, limiter and time stepping, and run 2,000+ UIUC airfoils, wedges, ramps and bow shocks.</p>
+    <span>Open →</span>
+  </a>
+</div>
+<footer>Airfoil coordinates: UIUC Airfoil Coordinates Database. These are teaching tools: results are approximate.</footer>
+</main>
+</body>
+</html>
